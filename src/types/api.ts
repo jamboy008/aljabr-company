@@ -1,8 +1,13 @@
 export type Locale = 'uz' | 'en' | 'ru';
 export type ThemeMode = 'light' | 'dark';
 export type ApiMode = 'unconnected' | 'live';
-export type PlatformRoute = 'overview' | 'command-center' | 'tasks' | 'settings';
-
+export type PlatformRoute =
+	| 'overview'
+	| 'command-center'
+	| 'tasks'
+	| 'organization'
+	| 'settings'
+  
 export interface Organization {
   id: string;
   name: string;
