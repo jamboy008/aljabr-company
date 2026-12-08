@@ -6,15 +6,12 @@ import React, {
 	useImperativeHandle,
 	useState,
 } from 'react'
+import { AiServiceNotice } from '../../components/AiServiceNotice'
 import { AiTasksPage } from '../../components/AiTasksPage'
 import { CommandCenterPage } from '../../components/CommandCenterPage'
-import { OrganizationPage } from '../../components/OrganizationPage'
-import { OverviewPage } from '../../components/OverviewPage'
-import { SettingsPage } from '../../components/SettingsPage'
 import { TRANSLATIONS } from '../../i18n/translations'
 import { apiClient } from '../../lib/apiClient'
 import {
-	clearAllSensitiveLocalData,
 	loadTenantChats,
 	purgeLegacyUnsafeStorage,
 	saveTenantChats,
@@ -25,91 +22,74 @@ import type {
 	ChatSession,
 	Locale,
 	Organization,
-	PlatformRoute,
 	PlatformSession,
-	ThemeMode,
 } from '../../types/api'
+
+export type AiModuleRoute = 'command-center' | 'tasks'
 
 export interface AiCommandCenterModuleHandle {
 	createNewChat: () => void
 }
 
 export interface AiCommandCenterModuleProps {
-	/** Verified session provided by Frontend 1 (Next.js host) or BFF /api/v1/auth/session */
 	session: PlatformSession
-	activeRoute: PlatformRoute
+	route: AiModuleRoute
 	activeOrganization: Organization | null
 	locale: Locale
-	theme: ThemeMode
-	onNavigate: (route: PlatformRoute) => void
-	onChangeLocale: (locale: Locale) => void
-	onSetTheme: (theme: ThemeMode) => void
+	onNavigate: (route: AiModuleRoute) => void
+	onRetryAvailability?: () => void
 	actionsRef?: React.Ref<AiCommandCenterModuleHandle>
 }
 
-/**
- * Unified Frontend 2 Module Entry Point for Frontend 1 (Next.js App Router).
- * Renders inside Frontend 1's shared Sidebar & Header without duplicating shell chrome.
- */
-export const AiCommandCenterModule: React.FC<AiCommandCenterModuleProps> = ({
+interface AiWorkspaceProps {
+	session: PlatformSession
+	route: AiModuleRoute
+	organization: Organization
+	locale: Locale
+	onNavigate: (route: AiModuleRoute) => void
+	actionsRef?: React.Ref<AiCommandCenterModuleHandle>
+}
+
+const AiWorkspace: React.FC<AiWorkspaceProps> = ({
 	session,
-	activeRoute,
-	activeOrganization,
+	route,
+	organization,
 	locale,
-	theme,
 	onNavigate,
-	onChangeLocale,
-	onSetTheme,
 	actionsRef,
 }) => {
 	const userId = session.user?.id ?? ''
-	const orgId = activeOrganization?.id ?? ''
+	const orgId = organization.id
 	const t = TRANSLATIONS[locale]
+	const canViewTasks = session.permissions.canViewTasks
 
 	const [chats, setChats] = useState<ChatSession[]>(() => {
 		purgeLegacyUnsafeStorage()
-		if (!session.authenticated || !userId || !orgId) return []
 		return loadTenantChats(orgId, userId) ?? []
 	})
 	const [activeChatId, setActiveChatId] = useState<string | null>(null)
 
 	const [tasks, setTasks] = useState<AiTask[]>([])
-	const [tasksLoading, setTasksLoading] = useState(false)
+	const [tasksLoading, setTasksLoading] = useState(true)
 	const [tasksError, setTasksError] = useState<string | null>(null)
+	const [tasksReloadKey, setTasksReloadKey] = useState(0)
 
-	const persistChatsCache = useCallback(
-		(targetOrgId: string, targetUserId: string, nextChats: ChatSession[]) => {
-			if (!targetOrgId || !targetUserId) return
-			saveTenantChats(targetOrgId, targetUserId, nextChats)
-		},
-		[],
-	)
-
-	// Sync tenant-scoped chats from server BFF whenever verified org/user changes
 	useEffect(() => {
-		if (!session.authenticated || !userId || !orgId) {
-			return
-		}
 		let cancelled = false
 
 		apiClient
 			.listChats(orgId, { organizationId: orgId })
 			.then(res => {
 				if (cancelled) return
-				const cached = loadTenantChats(orgId, userId)
-				const resolved =
-					res.chats.length > 0
-						? res.chats
-						: cached && cached.length > 0
-							? cached
-							: []
+				const cached = loadTenantChats(orgId, userId) ?? []
+				const resolved = res.chats.length > 0 ? res.chats : cached
 				setChats(resolved)
 				setActiveChatId(prev =>
 					prev && resolved.some(c => c.id === prev)
 						? prev
 						: (resolved[0]?.id ?? null),
 				)
-				persistChatsCache(orgId, userId, resolved)
+				saveTenantChats(orgId, userId, resolved)
 			})
 			.catch(() => {
 				if (cancelled) return
@@ -121,52 +101,40 @@ export const AiCommandCenterModule: React.FC<AiCommandCenterModuleProps> = ({
 		return () => {
 			cancelled = true
 		}
-	}, [orgId, userId, session.authenticated, persistChatsCache])
+	}, [orgId, userId])
 
-	const fetchTasksForOrg = useCallback(async () => {
-		setTasksLoading(true)
-		setTasksError(null)
-		try {
-			const res = await apiClient.listTasks(orgId, { organizationId: orgId })
-			setTasks(res.tasks)
-		} catch (err) {
-			setTasks([])
-			setTasksError(
-				err instanceof Error ? err.message : 'Failed to load AI tasks.',
-			)
-		} finally {
-			setTasksLoading(false)
-		}
-	}, [orgId])
-
-	// Fetch tenant-scoped AI tasks from BFF when backend is connected
 	useEffect(() => {
-		if (!session.backendConfigured || !session.authenticated || !orgId) {
-			return
-		}
+		if (route !== 'tasks' || !canViewTasks) return
+
 		let cancelled = false
 
 		apiClient
 			.listTasks(orgId, { organizationId: orgId })
 			.then(res => {
-				if (!cancelled) {
-					setTasks(res.tasks)
-					setTasksError(null)
-				}
+				if (cancelled) return
+				setTasks(res.tasks)
+				setTasksError(null)
+				setTasksLoading(false)
 			})
 			.catch(err => {
-				if (!cancelled) {
-					setTasks([])
-					setTasksError(
-						err instanceof Error ? err.message : 'Failed to load AI tasks.',
-					)
-				}
+				if (cancelled) return
+				setTasks([])
+				setTasksError(
+					err instanceof Error ? err.message : 'Failed to load AI tasks.',
+				)
+				setTasksLoading(false)
 			})
 
 		return () => {
 			cancelled = true
 		}
-	}, [orgId, session.backendConfigured, session.authenticated])
+	}, [route, canViewTasks, orgId, tasksReloadKey])
+
+	const retryTasks = useCallback(() => {
+		setTasksLoading(true)
+		setTasksError(null)
+		setTasksReloadKey(prev => prev + 1)
+	}, [])
 
 	const handleCreateChat = useCallback((): string => {
 		const now = new Date().toISOString()
@@ -187,43 +155,29 @@ export const AiCommandCenterModule: React.FC<AiCommandCenterModuleProps> = ({
 
 		setChats(prev => {
 			const next = [newChat, ...prev]
-			if (session.authenticated) {
-				persistChatsCache(orgId, userId, next)
-			}
+			saveTenantChats(orgId, userId, next)
 			return next
 		})
 		setActiveChatId(newId)
 		onNavigate('command-center')
 
-		if (session.backendConfigured && session.authenticated && orgId) {
-			void apiClient
-				.createChat(
-					{ id: newId, organizationId: orgId, title: t.chat.newChat },
-					{ organizationId: orgId },
-				)
-				.then(res => {
-					setChats(prev => {
-						const next = prev.map(c => (c.id === newId ? res.chat : c))
-						persistChatsCache(orgId, userId, next)
-						return next
-					})
-					setActiveChatId(prevId => (prevId === newId ? res.chat.id : prevId))
+		void apiClient
+			.createChat(
+				{ id: newId, organizationId: orgId, title: t.chat.newChat },
+				{ organizationId: orgId },
+			)
+			.then(res => {
+				setChats(prev => {
+					const next = prev.map(c => (c.id === newId ? res.chat : c))
+					saveTenantChats(orgId, userId, next)
+					return next
 				})
-				.catch(() => {
-					// Keep draft chat in UI until backend connection responds
-				})
-		}
+				setActiveChatId(prevId => (prevId === newId ? res.chat.id : prevId))
+			})
+			.catch(() => {})
 
 		return newId
-	}, [
-		orgId,
-		userId,
-		session.authenticated,
-		session.backendConfigured,
-		persistChatsCache,
-		onNavigate,
-		t.chat.newChat,
-	])
+	}, [orgId, userId, onNavigate, t.chat.newChat])
 
 	useImperativeHandle(
 		actionsRef,
@@ -243,52 +197,29 @@ export const AiCommandCenterModule: React.FC<AiCommandCenterModuleProps> = ({
 						? { ...c, title, updatedAt: new Date().toISOString() }
 						: c,
 				)
-				if (session.authenticated) {
-					persistChatsCache(orgId, userId, next)
-				}
+				saveTenantChats(orgId, userId, next)
 				return next
 			})
-			if (session.backendConfigured && session.authenticated && orgId) {
-				void apiClient
-					.renameChat(chatId, orgId, { title }, { organizationId: orgId })
-					.catch(() => {})
-			}
+			void apiClient
+				.renameChat(chatId, orgId, { title }, { organizationId: orgId })
+				.catch(() => {})
 		},
-		[
-			orgId,
-			userId,
-			session.authenticated,
-			session.backendConfigured,
-			persistChatsCache,
-		],
+		[orgId, userId],
 	)
 
 	const handleDeleteChat = useCallback(
 		(chatId: string) => {
-			setChats(prev => {
-				const next = prev.filter(c => c.id !== chatId)
-				if (session.authenticated) {
-					persistChatsCache(orgId, userId, next)
-				}
-				if (activeChatId === chatId) {
-					setActiveChatId(next[0]?.id ?? null)
-				}
-				return next
-			})
-			if (session.backendConfigured && session.authenticated && orgId) {
-				void apiClient
-					.deleteChat(chatId, orgId, { organizationId: orgId })
-					.catch(() => {})
+			const next = chats.filter(c => c.id !== chatId)
+			setChats(next)
+			saveTenantChats(orgId, userId, next)
+			if (activeChatId === chatId) {
+				setActiveChatId(next[0]?.id ?? null)
 			}
+			void apiClient
+				.deleteChat(chatId, orgId, { organizationId: orgId })
+				.catch(() => {})
 		},
-		[
-			activeChatId,
-			orgId,
-			userId,
-			session.authenticated,
-			session.backendConfigured,
-			persistChatsCache,
-		],
+		[chats, activeChatId, orgId, userId],
 	)
 
 	const handleUpdateChatMessages = useCallback(
@@ -307,18 +238,15 @@ export const AiCommandCenterModule: React.FC<AiCommandCenterModuleProps> = ({
 						messages: updater(chat.messages),
 					}
 				})
-				if (session.authenticated) {
-					persistChatsCache(orgId, userId, next)
-				}
+				saveTenantChats(orgId, userId, next)
 				return next
 			})
 		},
-		[orgId, userId, session.authenticated, persistChatsCache],
+		[orgId, userId],
 	)
 
 	const handleTaskDecision = useCallback(
 		async (taskId: string, decision: 'approve' | 'reject', note?: string) => {
-			if (!userId || !orgId) return
 			const res = await apiClient.submitTaskDecision(
 				taskId,
 				{ decision, note },
@@ -326,71 +254,18 @@ export const AiCommandCenterModule: React.FC<AiCommandCenterModuleProps> = ({
 			)
 			setTasks(prev => prev.map(task => (task.id === taskId ? res.task : task)))
 		},
-		[orgId, userId],
+		[orgId],
 	)
 
-	if (activeRoute === 'overview') {
-		return (
-			<OverviewPage
-				organization={activeOrganization}
-				chats={chats}
-				tasks={tasks}
-				onNavigate={onNavigate}
-				t={t}
-			/>
-		)
-	}
-
-	if (activeRoute === 'tasks') {
+	if (route === 'tasks') {
 		return (
 			<AiTasksPage
 				tasks={tasks}
 				isLoading={tasksLoading}
 				loadError={tasksError}
 				canDecideTasks={session.permissions.canDecideTasks}
-				onRetryLoad={() => void fetchTasksForOrg()}
+				onRetryLoad={retryTasks}
 				onTaskDecision={handleTaskDecision}
-				t={t}
-			/>
-		)
-	}
-
-	if (activeRoute === 'organization') {
-		return (
-			<OrganizationPage
-				organization={activeOrganization}
-				backendConfigured={session.backendConfigured}
-				locale={locale}
-			/>
-		)
-	}
-
-	if (activeRoute === 'settings') {
-		return (
-			<SettingsPage
-				apiMode={session.apiMode}
-				locale={locale}
-				onChangeLocale={onChangeLocale}
-				theme={theme}
-				onSetTheme={onSetTheme}
-				onClearLocalCache={() => {
-					clearAllSensitiveLocalData()
-					if (!session.backendConfigured || !session.authenticated || !orgId) {
-						setChats([])
-						setActiveChatId(null)
-						return
-					}
-					void apiClient
-						.listChats(orgId, { organizationId: orgId })
-						.then(res => {
-							setChats(res.chats)
-							setActiveChatId(res.chats[0]?.id ?? null)
-						})
-						.catch(() => {
-							setChats([])
-							setActiveChatId(null)
-						})
-				}}
 				t={t}
 			/>
 		)
@@ -403,15 +278,62 @@ export const AiCommandCenterModule: React.FC<AiCommandCenterModuleProps> = ({
 			organizationId={orgId}
 			locale={locale}
 			apiMode={session.apiMode}
-			canUploadFiles={
-				session.backendConfigured ? session.permissions.canUploadFiles : true
-			}
+			canUploadFiles={session.permissions.canUploadFiles}
 			t={t}
 			onSelectChat={setActiveChatId}
 			onCreateChat={handleCreateChat}
 			onRenameChat={handleRenameChat}
 			onDeleteChat={handleDeleteChat}
 			onUpdateChatMessages={handleUpdateChatMessages}
+		/>
+	)
+}
+
+export const AiCommandCenterModule: React.FC<AiCommandCenterModuleProps> = ({
+	session,
+	route,
+	activeOrganization,
+	locale,
+	onNavigate,
+	onRetryAvailability,
+	actionsRef,
+}) => {
+	if (!session.authenticated || !session.user) {
+		return null
+	}
+
+	const hasAccess =
+		route === 'tasks'
+			? session.permissions.canViewTasks
+			: session.permissions.canAccessCommandCenter
+
+	if (!hasAccess) {
+		return <AiServiceNotice kind='no-access' locale={locale} />
+	}
+
+	if (!session.backendConfigured || session.apiMode === 'unconnected') {
+		return (
+			<AiServiceNotice
+				kind='unavailable'
+				locale={locale}
+				onRetry={onRetryAvailability}
+			/>
+		)
+	}
+
+	if (!activeOrganization) {
+		return <AiServiceNotice kind='no-organization' locale={locale} />
+	}
+
+	return (
+		<AiWorkspace
+			key={`${session.user.id}:${activeOrganization.id}`}
+			session={session}
+			route={route}
+			organization={activeOrganization}
+			locale={locale}
+			onNavigate={onNavigate}
+			actionsRef={actionsRef}
 		/>
 	)
 }

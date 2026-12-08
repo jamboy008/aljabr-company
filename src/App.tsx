@@ -9,11 +9,11 @@ import { clearAllSensitiveLocalData } from './lib/tenantStorage'
 import {
 	AiCommandCenterModule,
 	type AiCommandCenterModuleHandle,
+	type AiModuleRoute,
 } from './modules/ai-command-center'
 import type {
 	Frontend1HostBridge,
 	Locale,
-	PlatformRoute,
 	PlatformSession,
 	ThemeMode,
 } from './types/api'
@@ -68,86 +68,88 @@ const UNCONNECTED_SESSION: PlatformSession = {
 
 export interface AppProps {
 	hostBridge?: Frontend1HostBridge
+	route?: AiModuleRoute
 }
 
-export default function App({ hostBridge }: AppProps = {}) {
-	const resolvedBridge =
+export default function App({ hostBridge, route: routeProp }: AppProps = {}) {
+	const bridge =
 		hostBridge ??
 		(typeof window !== 'undefined'
 			? window.__ALJABR_FRONTEND_1_BRIDGE__
 			: undefined)
 
-	const [theme, setTheme] = useState<ThemeMode>(
-		() => resolvedBridge?.theme ?? readInitialTheme(),
-	)
-	const [locale, setLocale] = useState<Locale>(
-		() => resolvedBridge?.locale ?? readInitialLocale(),
-	)
-	const [activeRoute, setActiveRoute] =
-		useState<PlatformRoute>('command-center')
+	const hasBridgeSession = Boolean(bridge?.session)
+	const themeControlled = bridge?.theme !== undefined
+	const localeControlled = bridge?.locale !== undefined
+
+	const [localTheme, setLocalTheme] = useState<ThemeMode>(readInitialTheme)
+	const [localLocale, setLocalLocale] = useState<Locale>(readInitialLocale)
+	const [localRoute, setLocalRoute] = useState<AiModuleRoute>('command-center')
+	const [fetchedSession, setFetchedSession] =
+		useState<PlatformSession>(UNCONNECTED_SESSION)
+	const [sessionLoading, setSessionLoading] =
+		useState<boolean>(!hasBridgeSession)
+	const [sessionReloadKey, setSessionReloadKey] = useState(0)
+	const [localOrgId, setLocalOrgId] = useState<string>('')
 	const moduleRef = useRef<AiCommandCenterModuleHandle | null>(null)
 
-	const [session, setSession] = useState<PlatformSession>(
-		resolvedBridge?.session ?? UNCONNECTED_SESSION,
-	)
-	const [sessionLoading, setSessionLoading] = useState<boolean>(
-		!resolvedBridge?.session,
-	)
-	const [activeOrgId, setActiveOrgId] = useState<string>(
-		resolvedBridge?.session?.activeOrganizationId ?? '',
-	)
+	const theme: ThemeMode = bridge?.theme ?? localTheme
+	const locale: Locale = bridge?.locale ?? localLocale
+	const session: PlatformSession = bridge?.session ?? fetchedSession
+	const activeOrgId = bridge?.session
+		? bridge.session.activeOrganizationId
+		: localOrgId
+	const route: AiModuleRoute = routeProp ?? localRoute
 
 	const t = TRANSLATIONS[locale]
 
 	useEffect(() => {
-		if (resolvedBridge?.accessToken !== undefined) {
-			apiClient.setAccessToken(resolvedBridge.accessToken)
+		if (bridge?.accessToken !== undefined) {
+			apiClient.setAccessToken(bridge.accessToken)
 		}
-	}, [resolvedBridge?.accessToken])
+	}, [bridge?.accessToken])
 
 	useEffect(() => {
-		const root = document.documentElement
-		if (theme === 'dark') {
-			root.classList.add('dark')
-		} else {
-			root.classList.remove('dark')
-		}
+		document.documentElement.classList.toggle('dark', theme === 'dark')
+		if (themeControlled) return
 		try {
 			localStorage.setItem(THEME_STORAGE_KEY, theme)
 		} catch {
 			return
 		}
-	}, [theme])
+	}, [theme, themeControlled])
 
 	useEffect(() => {
 		document.documentElement.lang = locale
+		if (localeControlled) return
 		try {
 			localStorage.setItem(LOCALE_STORAGE_KEY, locale)
 		} catch {
 			return
 		}
-	}, [locale])
+	}, [locale, localeControlled])
 
 	useEffect(() => {
-		if (resolvedBridge?.session) return
+		if (hasBridgeSession) return
 
 		let cancelled = false
 		apiClient
 			.getSession()
 			.then(serverSession => {
 				if (cancelled) return
-				setSession(serverSession)
-				setActiveOrgId(
-					serverSession.activeOrganizationId ||
-						serverSession.organizations[0]?.id ||
-						'',
+				setFetchedSession(serverSession)
+				setLocalOrgId(prev =>
+					serverSession.organizations.some(o => o.id === prev)
+						? prev
+						: serverSession.activeOrganizationId ||
+							serverSession.organizations[0]?.id ||
+							'',
 				)
 			})
 			.catch(() => {
-				if (!cancelled) {
-					setSession(UNCONNECTED_SESSION)
-					setActiveOrgId('')
-				}
+				if (cancelled) return
+				setFetchedSession(UNCONNECTED_SESSION)
+				setLocalOrgId('')
 			})
 			.finally(() => {
 				if (!cancelled) {
@@ -158,11 +160,20 @@ export default function App({ hostBridge }: AppProps = {}) {
 		return () => {
 			cancelled = true
 		}
-	}, [resolvedBridge?.session])
+	}, [hasBridgeSession, sessionReloadKey])
 
-	const handleChangeOrganization = useCallback((orgId: string) => {
-		setActiveOrgId(orgId)
+	const retrySession = useCallback(() => {
+		setSessionLoading(true)
+		setSessionReloadKey(prev => prev + 1)
 	}, [])
+
+	const navigate = useCallback(
+		(next: AiModuleRoute) => {
+			setLocalRoute(next)
+			bridge?.onNavigate?.(next)
+		},
+		[bridge],
+	)
 
 	const handleSignOut = async () => {
 		clearAllSensitiveLocalData()
@@ -170,18 +181,18 @@ export default function App({ hostBridge }: AppProps = {}) {
 		try {
 			await apiClient.signOut()
 		} catch {
-			setActiveOrgId('')
+			setLocalOrgId('')
 		}
-		if (resolvedBridge?.onSignOut) {
-			await resolvedBridge.onSignOut()
+		if (bridge?.onSignOut) {
+			await bridge.onSignOut()
 		}
-		setSession(prev => ({
+		setFetchedSession(prev => ({
 			...UNCONNECTED_SESSION,
 			backendConfigured: prev.backendConfigured,
 			apiMode: prev.apiMode,
 			frontend1LoginUrl: prev.frontend1LoginUrl,
 		}))
-		setActiveOrgId('')
+		setLocalOrgId('')
 	}
 
 	const activeOrganization = useMemo(() => {
@@ -200,7 +211,7 @@ export default function App({ hostBridge }: AppProps = {}) {
 		)
 	}
 
-	if (session.backendConfigured && (!session.authenticated || !session.user)) {
+	if (!session.authenticated || !session.user) {
 		const loginUrl = session.frontend1LoginUrl ?? '/'
 		return (
 			<div className='flex min-h-screen items-center justify-center bg-slate-50 p-6 text-slate-900 dark:bg-navy-900 dark:text-slate-100'>
@@ -214,10 +225,10 @@ export default function App({ hostBridge }: AppProps = {}) {
 					<p className='text-sm text-slate-600 dark:text-slate-400'>
 						{t.header.signedOutNotice}
 					</p>
-					{resolvedBridge?.onRequestAuth ? (
+					{bridge?.onRequestAuth ? (
 						<button
 							type='button'
-							onClick={resolvedBridge.onRequestAuth}
+							onClick={bridge.onRequestAuth}
 							className='inline-flex w-full items-center justify-center gap-2 rounded-lg border border-gold-500/40 bg-navy-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-navy-800 dark:border-gold-400/50 dark:bg-gold-500 dark:text-navy-950 dark:hover:bg-gold-400'
 						>
 							<ExternalLink className='h-4 w-4' />
@@ -237,45 +248,45 @@ export default function App({ hostBridge }: AppProps = {}) {
 		)
 	}
 
+	const moduleNode = (
+		<AiCommandCenterModule
+			actionsRef={moduleRef}
+			session={session}
+			route={route}
+			activeOrganization={activeOrganization}
+			locale={locale}
+			onNavigate={navigate}
+			onRetryAvailability={hasBridgeSession ? undefined : retrySession}
+		/>
+	)
+
+	if (bridge) {
+		return moduleNode
+	}
+
 	return (
 		<PlatformShell
-			activeRoute={activeRoute}
-			onNavigate={route => {
-				setActiveRoute(route)
-				resolvedBridge?.onNavigate?.(route)
-			}}
+			activeRoute={route}
+			onNavigate={navigate}
 			onNewChat={() => {
-				setActiveRoute('command-center')
+				setLocalRoute('command-center')
 				moduleRef.current?.createNewChat()
 			}}
 			user={session.user}
 			organizations={session.organizations}
 			activeOrganizationId={activeOrganization?.id ?? ''}
-			onChangeOrganization={handleChangeOrganization}
+			onChangeOrganization={setLocalOrgId}
 			apiMode={session.apiMode}
 			locale={locale}
-			onChangeLocale={setLocale}
+			onChangeLocale={setLocalLocale}
 			theme={theme}
 			onToggleTheme={() =>
-				setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))
+				setLocalTheme(prev => (prev === 'dark' ? 'light' : 'dark'))
 			}
 			onSignOut={() => void handleSignOut()}
 			t={t}
 		>
-			<AiCommandCenterModule
-				actionsRef={moduleRef}
-				session={session}
-				activeRoute={activeRoute}
-				activeOrganization={activeOrganization}
-				locale={locale}
-				theme={theme}
-				onNavigate={route => {
-					setActiveRoute(route)
-					resolvedBridge?.onNavigate?.(route)
-				}}
-				onChangeLocale={setLocale}
-				onSetTheme={setTheme}
-			/>
+			{moduleNode}
 		</PlatformShell>
 	)
 }

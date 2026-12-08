@@ -4,31 +4,27 @@ import React, { useState } from 'react'
 import {
 	Building2,
 	CheckSquare,
-	LayoutDashboard,
 	LogOut,
 	Menu,
 	MessageSquare,
 	Moon,
 	Plus,
-	Settings,
 	Sun,
-	Users,
 	X,
 } from 'lucide-react'
-import { ORGANIZATION_TRANSLATIONS } from '../i18n/organizationTranslations'
 import type { Translations } from '../i18n/translations'
+import type { AiModuleRoute } from '../modules/ai-command-center'
 import type {
 	ApiMode,
 	Locale,
 	Organization,
-	PlatformRoute,
 	PlatformUser,
 	ThemeMode,
 } from '../types/api'
 
 interface PlatformShellProps {
-	activeRoute: PlatformRoute
-	onNavigate: (route: PlatformRoute) => void
+	activeRoute: AiModuleRoute
+	onNavigate: (route: AiModuleRoute) => void
 	onNewChat: () => void
 	user: PlatformUser | null
 	organizations: Organization[]
@@ -65,19 +61,12 @@ export const PlatformShell: React.FC<PlatformShellProps> = ({
 	const [avatarFailed, setAvatarFailed] = useState(false)
 
 	const navItems: Array<{
-		id: PlatformRoute
+		id: AiModuleRoute
 		label: string
 		icon: React.ComponentType<{ className?: string }>
 	}> = [
-		{ id: 'overview', label: t.nav.overview, icon: LayoutDashboard },
 		{ id: 'command-center', label: t.nav.commandCenter, icon: MessageSquare },
 		{ id: 'tasks', label: t.nav.aiTasks, icon: CheckSquare },
-		{
-			id: 'organization',
-			label: ORGANIZATION_TRANSLATIONS[locale].navLabel,
-			icon: Users,
-		},
-		{ id: 'settings', label: t.nav.settings, icon: Settings },
 	]
 
 	const activeRouteLabel =
@@ -91,7 +80,7 @@ export const PlatformShell: React.FC<PlatformShellProps> = ({
 				.join('')
 		: 'SSO'
 
-	const handleNavClick = (route: PlatformRoute) => {
+	const handleNavClick = (route: AiModuleRoute) => {
 		onNavigate(route)
 		setMobileMenuOpen(false)
 	}
@@ -102,7 +91,7 @@ export const PlatformShell: React.FC<PlatformShellProps> = ({
 				<div className='flex h-14 items-center justify-between border-b border-navy-800 px-5'>
 					<button
 						type='button'
-						onClick={() => handleNavClick('overview')}
+						onClick={() => handleNavClick('command-center')}
 						className='font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0'
 					>
 						ALJABR
@@ -211,12 +200,10 @@ export const PlatformShell: React.FC<PlatformShellProps> = ({
 
 	return (
 		<div className='flex h-screen w-full overflow-hidden bg-slate-50 text-slate-900 dark:bg-navy-900 dark:text-slate-100'>
-			{/* Desktop Sidebar */}
 			<aside className='hidden w-64 shrink-0 border-r border-navy-800 lg:block'>
 				{sidebarContent}
 			</aside>
 
-			{/* Mobile Drawer */}
 			{mobileMenuOpen && (
 				<div className='fixed inset-0 z-50 flex lg:hidden'>
 					<div
@@ -230,9 +217,7 @@ export const PlatformShell: React.FC<PlatformShellProps> = ({
 				</div>
 			)}
 
-			{/* Main Viewport */}
 			<div className='flex min-w-0 flex-1 flex-col'>
-				{/* Top Bar Contract: Breadcrumb — Controls — Primary Action */}
 				<header className='flex h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-navy-800 dark:bg-navy-950'>
 					<div className='flex min-w-0 items-center gap-3'>
 						<button

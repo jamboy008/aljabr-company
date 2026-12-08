@@ -750,7 +750,7 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({
                               className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 dark:border-navy-800 dark:bg-navy-900 dark:text-slate-300"
                             >
                               <FileText className="h-3.5 w-3.5 text-navy-800 dark:text-gold-400" />
-                              <span className="max-w-[180px] truncate font-medium">
+                              <span className="max-w-45 truncate font-medium">
                                 {att.fileName}
                               </span>
                               <span className="font-mono text-[11px] text-slate-500 tabular-nums">
@@ -875,7 +875,7 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({
                   >
                     <FileText className="h-3.5 w-3.5 shrink-0 text-navy-800 dark:text-gold-400" />
                     <div className="min-w-0">
-                      <p className="max-w-[160px] truncate font-medium text-slate-800 dark:text-slate-200">
+                      <p className="max-w-40 truncate font-medium text-slate-800 dark:text-slate-200">
                         {att.fileName}
                       </p>
                       <p className="font-mono text-[11px] text-slate-500 tabular-nums">
@@ -962,7 +962,7 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({
                 }}
                 placeholder={t.chat.composerPlaceholder}
                 aria-label={t.chat.composerPlaceholder}
-                className="max-h-44 min-h-[40px] flex-1 resize-none bg-transparent py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
+                className="max-h-44 min-h-10 flex-1 resize-none bg-transparent py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
               />
 
               {isStreaming ? (
